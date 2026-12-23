@@ -1,0 +1,17 @@
+[package]
+name = "ferry-ssh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferry-core.workspace = true
+anyhow.workspace = true
+russh = "=0.66.1"
+russh-sftp = "=4.0.0"
+tokio.workspace = true
+zeroize.workspace = true

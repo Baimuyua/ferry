@@ -1,0 +1,17 @@
+[package]
+name = "ferry-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferry-core.workspace = true
+anyhow.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service"] }
+serde_json.workspace = true
+zeroize.workspace = true
