@@ -123,8 +123,11 @@ impl Ferry {
         self.pausing.remove(id);
         if let Some(job) = self.queue.jobs.iter_mut().find(|j| j.id == id) {
             let site = job.to.site.clone();
-            job.finish(result.map_err(|e| format!("{e:#}")));
-            self.status = format!("{} · {}", job.state.label(), leaf(&job.to.path));
+            job.finish(result.map_err(|e| ferry_ssh::describe_error(&e)));
+            self.status = match &job.state {
+                State::Failed(reason) => format!("传输失败 · {reason}"),
+                state => format!("{} · {}", state.label(), leaf(&job.to.path)),
+            };
             if job.state == State::Done
                 && !self
                     .queue
@@ -348,9 +351,9 @@ impl Ferry {
             State::Paused => cx.theme().muted_foreground,
             _ => accent(cx),
         };
-        let label = match &job.state {
-            State::Failed(e) => format!("失败 · {e}"),
-            _ => job.state.label().into(),
+        let (label, tip) = match &job.state {
+            State::Failed(e) => (format!("失败原因\n{e}"), "查看失败原因"),
+            state => (state.label().into(), "详情"),
         };
         let message = format!(
             "{} · {}\n{}\n\n{} · {}\n{}\n\n{}",
@@ -431,7 +434,7 @@ impl Ferry {
                     .gap_1()
                     .justify_end()
                     .child(
-                        button(format!("info-{info}"), I::Info, "详情").on_click(cx.listener(
+                        button(format!("info-{info}"), I::Info, tip).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.dialogs.push(Dialog::Info(message.clone()));
                                 cx.notify();

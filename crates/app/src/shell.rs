@@ -107,9 +107,16 @@ impl Ferry {
                                                 .child(p.name.clone()),
                                         )
                                         .child(
-                                            muted(format!("{}@{}", p.user, p.host), cx)
-                                                .text_size(px(11.))
-                                                .truncate(),
+                                            muted(
+                                                if p.bastion_alias.is_some() {
+                                                    p.label()
+                                                } else {
+                                                    format!("{}@{}", p.user, p.host)
+                                                },
+                                                cx,
+                                            )
+                                            .text_size(px(11.))
+                                            .truncate(),
                                         ),
                                 )
                                 .child(dot(color))

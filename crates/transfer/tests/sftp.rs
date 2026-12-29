@@ -4,7 +4,7 @@ mod common;
 use anyhow::{Context, Result, ensure};
 use common::make_key;
 use ferry_core::{Profile, new_id};
-use ferry_ssh::{Login, Remote, Transport};
+use ferry_ssh::{Login, Remote, SftpMode, Transport};
 use ferry_transfer::{Document, Endpoint, Plan, Selection, run};
 use russh::{
     Channel, ChannelId,
@@ -89,6 +89,24 @@ impl server::Handler for Fixture {
     ) -> Result<()> {
         ensure!(name == "sftp", "unsupported subsystem");
         let ch = self.channel.take().context("channel missing")?;
+        if self.root.join("reject-sftp").exists() {
+            session.channel_failure(id)?;
+            session.close(id)?;
+            return Ok(());
+        }
+        if self.root.join("close-on-init").exists() {
+            session.channel_success(id)?;
+            tokio::spawn(async move {
+                let mut ch = ch;
+                while let Some(message) = ch.wait().await {
+                    if matches!(message, russh::ChannelMsg::Data { .. }) {
+                        let _ = ch.close().await;
+                        break;
+                    }
+                }
+            });
+            return Ok(());
+        }
         let mut proc = tokio::process::Command::new(&self.server)
             .current_dir(&self.root)
             .stdin(Stdio::piped())
@@ -191,7 +209,22 @@ async fn exercise(server: PathBuf) -> Result<()> {
     )
     .await
     .context("首次密码连接")?;
+    for (signal, reason) in [("reject-sftp", "拒绝"), ("close-on-init", "中断")] {
+        let flag = root.join("remote").join(signal);
+        fs::write(&flag, "")?;
+        let err = Remote::start(p.id.clone(), t.clone())
+            .await
+            .err()
+            .context("expected SFTP failure")?;
+        fs::remove_file(flag)?;
+        let text = format!("{err:#}");
+        ensure!(
+            text.contains(reason) && text.contains("堡垒机") && !text.contains("sender dropped"),
+            "错误提示未包含原因和解决方案 · {text}"
+        );
+    }
     let r = Remote::start(p.id.clone(), t.clone()).await?;
+    assert!(r.mode() == SftpMode::Native);
     let ep = Endpoint::Remote(r.clone());
     let home = root.join("home");
     fs::create_dir_all(home.join(".ssh"))?;
@@ -236,7 +269,9 @@ async fn exercise(server: PathBuf) -> Result<()> {
     )
     .await
     .context("跳板私钥连接")?;
-    let ep2 = Endpoint::Remote(Remote::start(second.id, jumped).await?);
+    let jumped = Remote::start(second.id, jumped).await?;
+    assert!(jumped.mode() == SftpMode::Native);
+    let ep2 = Endpoint::Remote(jumped);
     let here = ep.canonical(".").await?;
     let data = "传输测试\n".repeat(60000);
     fs::write(root.join("upload.txt"), &data)?;
@@ -276,7 +311,7 @@ async fn exercise(server: PathBuf) -> Result<()> {
     .await?;
     assert!(!complete);
     let checkpoint = ep.stat(&temp_path).await?.unwrap().size;
-    assert!(checkpoint > 123456 && checkpoint < first.total());
+    assert_eq!(checkpoint, 123456 + 256 * 1024);
     assert!(ep.stat(&first.to.path).await?.is_none());
     let _ = tokio::try_join!(
         run(first, &Endpoint::Local, &ep, &pause, |p| {
@@ -287,6 +322,40 @@ async fn exercise(server: PathBuf) -> Result<()> {
     assert_eq!(resumed, Some(checkpoint));
     let path = first.to.path.clone();
     assert_eq!(fs::read_to_string(&path)?, data);
+    // Direct SSH and ordinary ProxyJump must retain the same transfer blocks.
+    for (endpoint, directory, name) in [(&ep, &here, "direct"), (&ep2, &relay, "jumped")] {
+        let output = root.join(name);
+        fs::create_dir(&output)?;
+        let download = Plan::build(
+            Selection {
+                endpoint: endpoint.clone(),
+                directory: directory.clone(),
+                names: vec!["upload.txt".into()],
+            },
+            vec![(name.into(), Endpoint::Local, output.display().to_string())],
+            false,
+        )
+        .await;
+        let mut first_block = None;
+        let job = download.jobs.first().context("missing download job")?;
+        assert!(
+            run(job, endpoint, &Endpoint::Local, &pause, |p| {
+                if p.bytes > 0 {
+                    first_block.get_or_insert(p.bytes);
+                }
+            })
+            .await?
+        );
+        assert_eq!(first_block, Some(256 * 1024));
+        assert_eq!(fs::read_to_string(output.join("upload.txt"))?, data);
+    }
+    let missing = format!("{here}/not-present");
+    let error = ep.read_directory(&missing).await.unwrap_err();
+    let message = ferry_ssh::describe_error(&error);
+    assert!(
+        message.contains(&missing) && message.contains("不存在"),
+        "{message}"
+    );
     ep.chmod(&path, 0o640).await?;
     let file = Document::read(ep.clone(), path.clone()).await?;
     file.save("changed").await?;

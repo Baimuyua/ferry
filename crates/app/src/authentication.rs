@@ -144,6 +144,15 @@ pub async fn connect(
     tx: UnboundedSender<Event>,
 ) -> Event {
     let result = async {
+        if p.bastion_alias.is_some() {
+            ensure!(
+                chain.is_empty() && via.is_none(),
+                "堡垒机模式不使用普通 SSH 跳板"
+            );
+            let remote = Remote::reuse(&p).await?;
+            let ms = remote.latency().await?;
+            return Ok((remote, ms, None));
+        }
         for jump in chain.into_iter().rev() {
             let (channel, _) = authenticate(
                 &jump,

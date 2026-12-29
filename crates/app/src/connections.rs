@@ -1,3 +1,6 @@
+mod form;
+pub use form::ConnectionForm;
+
 use super::*;
 use zeroize::Zeroizing;
 
@@ -6,86 +9,6 @@ pub struct Session {
     pub pane: Pane,
     pub remote: Option<Arc<Remote>>,
     pub ms: u64,
-}
-pub struct ConnectionForm {
-    pub profile: Profile,
-    pub name: Entity<InputState>,
-    pub group: Entity<InputState>,
-    pub host: Entity<InputState>,
-    pub port: Entity<InputState>,
-    pub user: Entity<InputState>,
-    pub key: Entity<InputState>,
-    pub secret: Entity<InputState>,
-    pub jump: Entity<InputState>,
-    pub home: Entity<InputState>,
-    pub remember: bool,
-    pub existing: bool,
-}
-impl ConnectionForm {
-    fn new(profile: Profile, existing: bool, window: &mut Window, cx: &mut Context<Ferry>) -> Self {
-        Self {
-            name: field(&profile.name, "例如 gpu-train-01", window, cx),
-            group: field(&profile.group, "默认分组", window, cx),
-            host: field(&profile.host, "域名或 IP 地址", window, cx),
-            port: field(&profile.port.to_string(), "22", window, cx),
-            user: field(&profile.user, "用户名", window, cx),
-            key: field(
-                &profile.key,
-                "留空自动使用 SSH Agent 和默认私钥",
-                window,
-                cx,
-            ),
-            secret: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .masked(true)
-                    .placeholder(if profile.remember {
-                        "留空使用已保存的凭据"
-                    } else {
-                        "免密登录请留空，需要时将提示输入"
-                    })
-            }),
-            jump: field(&profile.jump, "已保存的连接名称，可留空", window, cx),
-            home: field(&profile.home, "默认打开登录目录", window, cx),
-            remember: profile.remember,
-            profile,
-            existing,
-        }
-    }
-    fn values(&self, home: &str, cx: &App) -> Result<Profile> {
-        let value = |f: &Entity<InputState>| read(f, cx).trim().to_owned();
-        let mut p = Profile {
-            id: self.profile.id.clone(),
-            name: value(&self.name),
-            host: value(&self.host),
-            group: value(&self.group),
-            port: value(&self.port).parse().context("端口必须为 1–65535")?,
-            user: value(&self.user),
-            auth: self.profile.auth.clone(),
-            key: ferry_core::expand_home(&value(&self.key), home),
-            jump: value(&self.jump),
-            home: value(&self.home),
-            remember: self.remember,
-        };
-        if p.host != self.profile.host || p.user != self.profile.user || p.port != self.profile.port
-        {
-            p.auth = None;
-        } else if p.key != self.profile.key
-            && let Some(auth) = &mut p.auth
-        {
-            auth.files.clear();
-        }
-        if p.home.is_empty() {
-            p.home = ".".into();
-        }
-        if p.name.is_empty() {
-            p.name = p.host.clone();
-        }
-        if p.group.is_empty() {
-            p.group = "默认分组".into();
-        }
-        p.validate()?;
-        Ok(p)
-    }
 }
 impl Ferry {
     pub fn form(&mut self, p: Option<Profile>, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,7 +27,19 @@ impl Ferry {
             }
         })
         .detach();
-        let input = if existing { &form.secret } else { &form.name };
+        cx.subscribe(&form.alias, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        let input = if form.bastion {
+            &form.alias
+        } else if existing {
+            &form.secret
+        } else {
+            &form.name
+        };
         input.update(cx, |i, cx| i.focus(window, cx));
         self.dialogs.push(Dialog::Connect(Box::new(form)));
         cx.notify();
@@ -115,7 +50,11 @@ impl Ferry {
             return Ok(());
         };
         let mut p = form.values(&self.home, cx)?;
-        let secret = Zeroizing::new(read(&form.secret, cx));
+        let secret = if form.bastion {
+            Zeroizing::default()
+        } else {
+            Zeroizing::new(read(&form.secret, cx))
+        };
         if !connect {
             ensure!(
                 secret.is_empty(),
@@ -139,20 +78,15 @@ impl Ferry {
         );
         ensure!(!self.connecting.contains(&p.id), "此连接正在建立");
         if !p.jump.is_empty() {
-            ensure!(
-                self.profiles
-                    .iter()
-                    .any(|s| s.name == p.jump && s.id != p.id),
-                "请先保存跳板连接，再填写它的名称"
-            );
+            self.jump_profile(&p.jump)?;
         }
         let old = &form.profile;
         let changed = old.identity() != p.identity();
         if form.existing {
-            if old.name != p.name {
+            if old.name != p.name || p.bastion_alias.is_some() {
                 ensure!(
                     !self.profiles.iter().any(|x| x.jump == old.name),
-                    "此连接仍用作跳板，暂不能更名"
+                    "其他连接仍在使用此跳板，请先移除引用再更名或切换到堡垒机模式"
                 );
             }
             if changed {
@@ -239,6 +173,18 @@ impl Ferry {
         }
         cx.notify();
     }
+    fn jump_profile(&self, name: &str) -> Result<&Profile> {
+        let p = self
+            .profiles
+            .iter()
+            .find(|p| p.name == name)
+            .with_context(|| format!("找不到跳板 {name}，请先保存对应的连接"))?;
+        ensure!(
+            p.bastion_alias.is_none(),
+            "「{name}」只复用已选资产的 SFTP 会话，无法用作普通 SSH 跳板"
+        );
+        Ok(p)
+    }
     fn start_connection(
         &mut self,
         p: Profile,
@@ -251,11 +197,7 @@ impl Ferry {
         let mut next = p.jump.clone();
         let mut visited = HashSet::from([p.id.clone()]);
         while !next.is_empty() {
-            let jump = self
-                .profiles
-                .iter()
-                .find(|x| x.name == next)
-                .with_context(|| format!("找不到跳板 {next}，请在连接设置中指定已保存的名称"))?;
+            let jump = self.jump_profile(&next)?;
             ensure!(visited.insert(jump.id.clone()), "跳板连接出现循环");
             if let Some(r) = self
                 .tabs
@@ -263,7 +205,7 @@ impl Ferry {
                 .find(|s| s.profile.id == jump.id)
                 .and_then(|s| s.remote.clone())
             {
-                via = Some(r.transport.clone());
+                via = Some(r.transport().context("此会话无法用作 SSH 跳板")?.clone());
                 break;
             }
             next = jump.jump.clone();
@@ -278,7 +220,11 @@ impl Ferry {
             self.status = "已切换到现有会话".into();
             return Ok(());
         }
-        self.status = format!("正在连接 {}…", p.name);
+        self.status = if let Some(alias) = &p.bastion_alias {
+            format!("正在复用 SSH 会话 {alias}…")
+        } else {
+            format!("正在连接 {}…", p.name)
+        };
         self.connecting.insert(p.id.clone());
         self.dispatch(authentication::connect(
             p,
@@ -315,7 +261,10 @@ impl Ferry {
                 if self.dialogs.is_empty() {
                     self.form(Some(profile), window, cx);
                 }
-                self.error(format!("无法连接 {name} · {e:#}"));
+                self.error(format!(
+                    "无法连接 {name} · {}",
+                    ferry_ssh::describe_error(&e)
+                ));
                 return;
             }
         };
@@ -324,6 +273,11 @@ impl Ferry {
             p.remember = profile.remember;
         }
         let site = Site::Server(id.clone());
+        let paused = if profile.bastion_alias.is_some() {
+            self.queue.pause_waiting_for(&site)
+        } else {
+            0
+        };
         let dir = profile.home.clone();
         let pane = Pane::new(site.clone(), dir.clone(), window, cx);
         let session = Session {
@@ -340,11 +294,15 @@ impl Ferry {
             self.active = self.tabs.len() - 1;
         }
         self.persist();
-        self.status = format!(
-            "已连接 {} · {}",
-            self.site_name(&site),
-            remote.transport.authenticated_by
-        );
+        self.status = if paused > 0 {
+            format!("已暂停 {paused} 项等待传输的任务。请核对堡垒机资产后再继续。")
+        } else {
+            format!(
+                "已连接 {} · {}",
+                self.site_name(&site),
+                remote.authenticated_by()
+            )
+        };
         self.navigate(site, dir);
         self.pump();
         if let Some(w) = warning {
@@ -356,16 +314,10 @@ impl Ferry {
             loop {
                 tokio::time::sleep(Duration::from_secs(12)).await;
                 let Some(remote) = weak.upgrade() else { break };
-                match remote.latency().await {
-                    Ok(ms) => {
-                        if tx.send(Event::Ping(id.clone(), ms)).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Event::Offline(id, e.to_string()));
-                        break;
-                    }
+                let result = remote.latency().await;
+                let failed = result.is_err();
+                if tx.send(Event::Heartbeat(weak.clone(), result)).is_err() || failed {
+                    break;
                 }
             }
         });

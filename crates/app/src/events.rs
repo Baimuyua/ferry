@@ -6,8 +6,7 @@ pub enum Event {
     Connected(Profile, Result<(Arc<Remote>, u64, Option<String>)>),
     Folders(String, Result<(String, Vec<Entry>)>),
     Listing(Site, String, Result<(String, Vec<Entry>)>),
-    Ping(String, u64),
-    Offline(String, String),
+    Heartbeat(std::sync::Weak<Remote>, Result<u64>),
     Planned(Plan),
     Progress(String, Progress),
     Finished(String, Result<bool>),
@@ -65,19 +64,26 @@ impl Ferry {
                         let old = pane.directory.clone();
                         pane.path
                             .update(cx, |input, cx| input.set_value(old, window, cx));
-                        self.error(format!("无法打开目录 · {e:#}"));
+                        self.error(format!("无法打开目录 · {}", ferry_ssh::describe_error(&e)));
                     }
                 }
             }
-            Event::Ping(id, ms) => {
-                if let Some(s) = self.tabs.iter_mut().find(|s| s.profile.id == id) {
-                    s.ms = ms;
-                }
-            }
-            Event::Offline(id, why) => {
-                if let Some(s) = self.tabs.iter_mut().find(|s| s.profile.id == id) {
-                    s.remote = None;
-                    self.status = format!("{} 连接已断开 · {why}", s.profile.name);
+            Event::Heartbeat(link, result) => {
+                // A late heartbeat from a previous asset must not disconnect its replacement.
+                let Some(link) = link.upgrade() else { return };
+                let Some(s) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|s| s.remote.as_ref().is_some_and(|r| Arc::ptr_eq(r, &link)))
+                else {
+                    return;
+                };
+                match result {
+                    Ok(ms) => s.ms = ms,
+                    Err(why) => {
+                        s.remote = None;
+                        self.status = format!("{} 连接已断开 · {why}", s.profile.name);
+                    }
                 }
             }
             Event::Planned(plan) => {
@@ -105,7 +111,7 @@ impl Ferry {
                     });
                     self.dialogs.push(Dialog::Editor(doc, text, false));
                 }
-                Err(e) => self.error(format!("读取文本失败 · {e:#}")),
+                Err(e) => self.error(format!("读取文本失败 · {}", ferry_ssh::describe_error(&e))),
             },
             Event::Saved(result) => {
                 let i = self
@@ -126,14 +132,14 @@ impl Ferry {
                         {
                             *busy = false;
                         }
-                        self.error(format!("保存失败 · {e:#}"));
+                        self.error(format!("保存失败 · {}", ferry_ssh::describe_error(&e)));
                     }
                 }
             }
             Event::Changed(site, result) => {
                 match result {
                     Ok(info) => self.status = info,
-                    Err(e) => self.error(format!("{e:#}")),
+                    Err(e) => self.error(ferry_ssh::describe_error(&e)),
                 }
                 self.refresh(site);
             }

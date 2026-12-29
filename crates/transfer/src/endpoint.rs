@@ -6,6 +6,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::{fs::Metadata, io::ErrorKind, sync::Arc, time::UNIX_EPOCH};
 use tokio::fs;
 
+mod directory_error;
+
 #[derive(Clone)]
 pub enum Endpoint {
     Local,
@@ -26,7 +28,11 @@ impl Endpoint {
                 .into_os_string()
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("路径不是 UTF-8"))?,
-            Self::Remote(r) => r.sftp.canonicalize(path).await?,
+            Self::Remote(r) => r
+                .sftp
+                .canonicalize(path)
+                .await
+                .with_context(|| format!("解析远程路径「{path}」失败"))?,
         };
         ensure!(
             p.starts_with('/') && !p.split('/').any(|s| s == ".." || s == "."),
@@ -39,12 +45,12 @@ impl Endpoint {
             Self::Local => match fs::symlink_metadata(path).await {
                 Ok(m) => Ok(Some(local_stat(&m))),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(e.into()),
+                Err(e) => Err(e).with_context(|| format!("查询本地文件信息「{path}」失败")),
             },
             Self::Remote(r) => match r.sftp.symlink_metadata(path).await {
                 Ok(m) => Ok(Some(remote_stat(&m))),
                 Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(None),
-                Err(e) => Err(e.into()),
+                Err(e) => Err(e).with_context(|| format!("查询远程文件信息「{path}」失败")),
             },
         }
     }
@@ -78,7 +84,11 @@ impl Endpoint {
                 }
             }
             Self::Remote(r) => {
-                for item in r.sftp.read_dir(path).await? {
+                let items = match r.sftp.read_dir(path).await {
+                    Ok(items) => items,
+                    Err(error) => return Err(directory_error::explain(r, path, error).await),
+                };
+                for item in items {
                     let name = item.file_name();
                     valid_name(&name)?;
                     entries.push(Entry {

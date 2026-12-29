@@ -2191,6 +2191,7 @@ dependencies = [
  "ferry-core",
  "russh",
  "russh-sftp",
+ "tempfile",
  "tokio",
  "zeroize",
 ]

@@ -1,6 +1,7 @@
 mod editor;
 mod endpoint;
 mod plan;
+mod reader;
 mod runner;
 mod stream;
 

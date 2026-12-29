@@ -106,3 +106,12 @@ pub fn file_icon(entry: &Entry, cx: &App) -> Icon {
     };
     icon(kind).text_color(color)
 }
+
+pub fn labeled(label: &'static str, input: &Entity<InputState>, cx: &App) -> Div {
+    col()
+        .gap_1()
+        .flex_1()
+        .min_w_0()
+        .child(muted(label, cx))
+        .child(Input::new(input).small())
+}

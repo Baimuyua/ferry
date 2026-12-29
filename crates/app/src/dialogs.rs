@@ -46,14 +46,6 @@ pub enum Dialog {
     Commands(Entity<InputState>),
 }
 
-fn labeled(label: &'static str, input: &Entity<InputState>, cx: &App) -> Div {
-    col()
-        .gap_1()
-        .flex_1()
-        .min_w_0()
-        .child(muted(label, cx))
-        .child(Input::new(input).small())
-}
 impl Ferry {
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.dialogs.last(), Some(Dialog::Editor(_, _, true))) {
@@ -115,50 +107,6 @@ impl Ferry {
             self.focus.focus(window, cx);
         }
         Ok(())
-    }
-    fn connection_fields(&self, form: &ConnectionForm, cx: &mut Context<Self>) -> Div {
-        col()
-            .gap_3()
-            .child(
-                row()
-                    .gap_3()
-                    .child(labeled("连接名称", &form.name, cx))
-                    .child(labeled("分组", &form.group, cx)),
-            )
-            .child(
-                row()
-                    .gap_3()
-                    .child(labeled("主机地址", &form.host, cx))
-                    .child(div().w(px(105.)).child(labeled("端口", &form.port, cx))),
-            )
-            .child(
-                row()
-                    .gap_3()
-                    .child(labeled("SSH 用户", &form.user, cx))
-                    .child(labeled("初始目录", &form.home, cx)),
-            )
-            .child(labeled("私钥路径（可选）", &form.key, cx))
-            .child(labeled(
-                if read(&form.key, cx).trim().is_empty() {
-                    "SSH 登录密码（可选）"
-                } else {
-                    "私钥口令（仅用于本机解锁）"
-                },
-                &form.secret,
-                cx,
-            ))
-            .child(labeled("跳板连接（可选）", &form.jump, cx))
-            .child(
-                Checkbox::new("remember")
-                    .checked(form.remember)
-                    .label("记住已验证的密码或指定私钥口令（不含动态码）")
-                    .on_click(cx.listener(|this, checked, _, cx| {
-                        if let Some(Dialog::Connect(f)) = this.dialogs.last_mut() {
-                            f.remember = *checked;
-                        }
-                        cx.notify();
-                    })),
-            )
     }
     fn preview_plan(&self, plan: &Plan, cx: &mut Context<Self>) -> Div {
         let replace = plan.jobs.iter().filter(|j| j.previous.is_some()).count();
@@ -276,8 +224,8 @@ impl Ferry {
                 } else {
                     "新建连接"
                 },
-                "连接",
-                self.connection_fields(f, cx),
+                if f.bastion { "复用会话" } else { "连接" },
+                f.fields(cx),
             ),
             Dialog::Auth(f) => (f.title(), "继续", f.body(cx)),
             Dialog::Trust(req) => (

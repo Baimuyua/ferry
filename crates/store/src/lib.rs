@@ -94,8 +94,21 @@ mod tests {
             [raw],
         )?;
         let entry = &db.load()?.profiles[0];
-        assert!(entry.auth.is_none() && entry.remember);
+        assert!(entry.bastion_alias.is_none() && entry.auth.is_none() && entry.remember);
         assert_eq!(entry.identity(), "old-id|demo@test.example:22||");
+        Ok(())
+    }
+
+    #[test]
+    fn bastion_alias_round_trips_separately_from_label() -> Result<()> {
+        let mut db = Store::open(Path::new(":memory:"))?;
+        let profile = Profile {
+            name: "测试资产".into(),
+            bastion_alias: Some("lab-jump".into()),
+            ..Profile::default()
+        };
+        db.save(std::slice::from_ref(&profile), &[], &[], false)?;
+        assert_eq!(db.load()?.profiles, [profile]);
         Ok(())
     }
 

@@ -38,6 +38,12 @@
 
 [连接设置](docs/Ferry-Connect.png) · [交互验证](docs/Ferry-Auth.png) · [远程目录选择](docs/Ferry-Directory.png) · [SSH 配置兼容范围](docs/Ferry-GPUI.md#ssh-认证)
 
+## 通过堡垒机传文件
+
+如果登录后要在菜单里选机器，先在终端用 SSH 别名登录并选好资产，保持窗口打开。在 Ferry 的「新建连接」或「连接设置」中切换到「堡垒机」，填入同一别名并点击「复用会话」。该模式需要系统 OpenSSH 已启用连接复用，且堡垒机允许在该会话中使用 SFTP。
+
+[堡垒机配置示例和故障排查](docs/guide.md#堡垒机模式) · [连接界面](docs/Ferry-Bastion.png)
+
 ## 多服务器工作流
 
 | 任务 | 操作 |

@@ -1,5 +1,6 @@
 //! Native render regression fixtures. Requires both --features preview and FERRY_PREVIEW_DIR.
 mod auth;
+mod bastion;
 mod files;
 mod smoke;
 use super::*;

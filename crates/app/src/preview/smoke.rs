@@ -72,6 +72,7 @@ pub(super) async fn check(
         ))?,
         "新建连接快捷键未生效"
     );
+    super::bastion::check(this, cx).await?;
     this.update_in(cx, |v, w, cx| v.dismiss(w, cx))?;
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);

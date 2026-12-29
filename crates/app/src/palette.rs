@@ -62,7 +62,7 @@ impl Ferry {
         items.extend(self.profiles.iter().map(|p| {
             (
                 I::Server,
-                format!("连接 {} · {}", p.name, p.host),
+                format!("连接 {} · {}", p.name, p.label()),
                 Command::Open(p.id.clone()),
             )
         }));

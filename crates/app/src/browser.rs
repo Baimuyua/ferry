@@ -392,6 +392,12 @@ impl Ferry {
                             .gap_3()
                             .child(icon(I::Unplug))
                             .child("连接已断开")
+                            .when_some(profile.bastion_alias.as_ref(), |body, alias| {
+                                body.child(muted(
+                                    format!("请在终端执行 ssh {alias}，重新选择目标资产。"),
+                                    cx,
+                                ))
+                            })
                             .child(Button::new("reconnect").label("重新连接").on_click(
                                 cx.listener(move |this, _, w, cx| {
                                     this.open_profile(profile.clone(), w, cx)

@@ -291,7 +291,12 @@ impl Ferry {
                 p.search.update(cx, |s, cx| s.set_value("", window, cx));
                 p.filter(cx);
             }
-            Err(e) => p.error = Some(format!("无法读取子目录 · {e:#}")),
+            Err(e) => {
+                p.error = Some(format!(
+                    "无法读取子目录 · {}",
+                    ferry_ssh::describe_error(&e)
+                ))
+            }
         }
     }
 

@@ -106,6 +106,17 @@ pub struct Queue {
     pub jobs: Vec<Job>,
 }
 impl Queue {
+    /// A reused SSH alias may now point at a different asset.
+    pub fn pause_waiting_for(&mut self, site: &Site) -> usize {
+        let mut paused = 0;
+        for job in &mut self.jobs {
+            if job.state == State::Queued && job.involves(site) {
+                job.pause();
+                paused += 1;
+            }
+        }
+        paused
+    }
     pub fn recover(mut jobs: Vec<Job>) -> Self {
         for job in &mut jobs {
             if job.state.busy() || job.state == State::Queued {
@@ -186,6 +197,22 @@ mod tests {
         let mut q = Queue::default();
         assert!(q.add(vec![job(1), job(1)]).is_err());
         assert!(q.jobs.is_empty());
+    }
+    #[test]
+    fn reconnect_pauses_only_the_affected_waiting_transfers() {
+        let asset = Site::Server("b".into());
+        let mut q = Queue::default();
+        q.add((0..4).map(job).collect()).unwrap();
+        q.jobs[0].state = State::Running;
+        q.jobs[1].to.site = Site::Server("c".into());
+        q.jobs[2].from.site = asset.clone();
+        q.jobs[2].to.site = Site::Local;
+        assert_eq!(q.pause_waiting_for(&asset), 2);
+        assert_eq!(q.start_ready(|_| true).len(), 1);
+        assert_eq!(q.jobs[0].state, State::Running);
+        assert_eq!(q.jobs[1].state, State::Running);
+        assert_eq!(q.jobs[2].state, State::Paused);
+        assert_eq!(q.jobs[3].state, State::Paused);
     }
     #[test]
     fn offline_jobs_wait() {

@@ -31,7 +31,9 @@ impl Plan {
                     plan.jobs.extend(part.jobs);
                     plan.skipped += part.skipped;
                 }
-                Err(error) => plan.errors.push(format!("{label} · {error:#}")),
+                Err(error) => plan
+                    .errors
+                    .push(format!("{label} · {}", ferry_ssh::describe_error(&error))),
             }
         }
         plan
